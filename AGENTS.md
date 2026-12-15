@@ -66,7 +66,6 @@ bun x tsc --noEmit       # direct strict typecheck; no package script exists
 - `src/core/oauth/`: provider-specific login and refresh implementations.
 - `src/server/app.ts`: API routes, OAuth orchestration, SSR dashboard, embedded client UI.
 - `src/server/security.ts`: security headers, CSP, CORS origin resolver, rate limiter, and client IP extraction.
-- `CONTEXT.md`: canonical domain vocabulary and terminology.
 - `docs/SPEC.md`: module seams, normalized contracts, API shape, and intended tracking model.
 - `docs/adr/0001-self-hosted-bff-architecture.md`: self-hosted BFF/SQLite decision.
 - `docs/adr/0002-dual-engine-tracking-model.md`: active polling/passive header strategy.

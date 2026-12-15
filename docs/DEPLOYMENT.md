@@ -349,12 +349,12 @@ The documented measurements are local synthetic fake-adapter runs, not tests aga
 
 ## Hosted OAuth completion modes
 
-Claude, Gemini CLI, and Z.ai retain their embedded clients' registered local redirect URIs, but useMeter does not open a callback listener on the remote server. After authorization, paste the final full redirect URL into the provider's manual form. The shared authenticated endpoint is `POST /api/oauth/manual`; session ownership and the stored provider select the exchange, not fields supplied by the browser.
+Claude and Z.ai are the active manual loopback-paste flows (Gemini CLI is **temporarily disabled**) and retain their embedded clients' registered local redirect URIs, without opening a callback listener on the remote server. After authorization, paste the final full redirect URL into the provider's manual form. The shared authenticated endpoint is `POST /api/oauth/manual`; session ownership and the stored provider select the exchange, not fields supplied by the browser.
 
 | Flow | Input |
 | --- | --- |
 | Claude | `http://localhost:54545/callback?code=...&state=...`; `code#state` is also accepted. |
-| Gemini CLI | `http://127.0.0.1:8085/oauth2callback?code=...&state=...` |
+| Gemini CLI *(temporarily disabled)* | `http://127.0.0.1:8085/oauth2callback?code=...&state=...` (dormant; initiation currently returns HTTP `403 PROVIDER_DISABLED`) |
 | Z.ai | `http://127.0.0.1:9999/callback?code=...&state=...` |
 | OpenRouter | Automatic same-origin PKCE redirect to `/api/oauth/openrouter/callback`; no code or URL paste. |
 
@@ -365,6 +365,8 @@ OpenRouter uses its [official S256 PKCE callback flow](https://openrouter.ai/doc
 Local tests exercise the hosted flows with synthetic exchanges and validation adapters; that test evidence alone does not verify a live provider account. Separately, one observed OpenRouter OAuth-authorized account returned real USD balance/credit and API-key usage telemetry, supporting `live_verified` for that observed surface only. This does not establish every account, plan, or authorization mode, and inference spendability has not been verified.
 
 ## Google OAuth in Docker
+
+> **Temporarily Disabled:** Antigravity (`antigravity`) and Google Gemini CLI (`google-gemini-cli`) connections, OAuth initiation/callback routes (`POST /api/oauth/google/initiate`, `GET /api/oauth/google/callback`, `POST /api/oauth/gemini-cli/initiate`), manual credential creation, and quota polling are **temporarily disabled** (returning HTTP `403` / `PROVIDER_DISABLED`). Existing saved accounts are not polled and remain deletable. The configuration notes below apply to the dormant Google OAuth implementation when re-enabled.
 
 Hosted useMeter can authenticate with the embedded desktop-client credentials when no `GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET` pair is configured. This mode always requests Google's registered loopback URI:
 

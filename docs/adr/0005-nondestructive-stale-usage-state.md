@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-09-15
 - **Decision Makers:** Murat
-- **Related Documents:** [CONTEXT.md](../../CONTEXT.md), [docs/SPEC.md](../SPEC.md), [ADR-0001](0001-self-hosted-bff-architecture.md), [ADR-0002](0002-dual-engine-tracking-model.md), [ADR-0003](0003-multi-tenant-session-authentication.md), [ADR-0004](0004-security-perimeter-and-invitation-onboarding.md)
+- **Related Documents:** [docs/SPEC.md](../SPEC.md), [ADR-0001](0001-self-hosted-bff-architecture.md), [ADR-0002](0002-dual-engine-tracking-model.md), [ADR-0003](0003-multi-tenant-session-authentication.md), [ADR-0004](0004-security-perimeter-and-invitation-onboarding.md)
 
 ---
 
@@ -140,4 +140,4 @@ The poller layer (`PollerEngine`) tracks the last successful report for each cre
 
 1. **Unit and Integration Tests:** The test suite (`tests/poller.test.ts`, `tests/storage.test.ts`, `tests/server.test.ts`) verifies non-destructive stale flows, initial error states, self-healing transitions, and tenant isolation.
 2. **Interface Check:** The amber badge, last update date, and preserved quota bars were observed in the SSR render and client-side card rendering layers.
-3. **Documentation Consistency:** `CONTEXT.md`, `docs/SPEC.md`, and `AGENTS.md` have been updated to fully align with this decision.
+3. **Documentation Consistency:** `docs/SPEC.md` and `AGENTS.md` have been updated to fully align with this decision.
