@@ -238,6 +238,8 @@ const I18N: Record<string, Record<string, string>> = {
     logoutText: "Çıkış", logoutTitle: "Oturumu Kapat",
     adminLink: "Yönetim", adminTitle: "Yönetim Paneli",
     editModeNotice: "✏️ Düzenleme Modu Aktif",
+    providerDisabledBadge: "Devre dışı",
+    providerDisabledBanner: "Bu sağlayıcının bağlantısı ve sorgulaması şu anda devre dışı.",
   },
   en: {
     flag: "🇬🇧", title: "useMeter", subtitle: "Multi-Provider Quota & Balance Hub",
@@ -396,6 +398,8 @@ const I18N: Record<string, Record<string, string>> = {
     logoutText: "Sign Out", logoutTitle: "Sign out",
     adminLink: "Admin", adminTitle: "Admin Panel",
     editModeNotice: "✏️ Edit Mode Active",
+    providerDisabledBadge: "Disabled",
+    providerDisabledBanner: "Connections and polling for this provider are currently disabled.",
   },
 };
 
@@ -447,13 +451,21 @@ function quotaKindLabel(kind: ProviderQuotaKind, lang: string): string {
 
 function ProviderSupportDetails({ entry, lang }: { entry: ProviderCatalogEntry; lang: string }) {
   const language = lang === 'tr' ? 'tr' : 'en';
+  const isDisabled = Boolean(entry.disabled);
   return (
     <div className="mt-2 space-y-1.5">
       <div className="flex flex-wrap items-center gap-1.5">
-        <span data-support-tier={entry.supportTier}
-          className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${SUPPORT_TIER_BADGE_STYLES[entry.supportTier]}`}>
-          {supportTierLabel(entry.supportTier, lang)}
-        </span>
+        {isDisabled ? (
+          <span data-provider-status="disabled"
+            className="inline-flex items-center rounded-full border border-rose-500/25 bg-rose-500/10 px-2 py-0.5 text-[10px] font-semibold text-rose-400">
+            {t('providerDisabledBadge', lang)}
+          </span>
+        ) : (
+          <span data-support-tier={entry.supportTier}
+            className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${SUPPORT_TIER_BADGE_STYLES[entry.supportTier]}`}>
+            {supportTierLabel(entry.supportTier, lang)}
+          </span>
+        )}
         <span data-quota-kind={entry.quotaKind}
           className="inline-flex items-center rounded-full border border-appBorder bg-appSurface/70 px-2 py-0.5 text-[10px] font-medium text-appTextMuted">
           {quotaKindLabel(entry.quotaKind, lang)}
@@ -671,6 +683,8 @@ function AccountCard({ r, lang, isEditMode, editingCardId, currentGroup, hideSen
 }) {
   const cardKey = getCardKey(r);
   const providerTitle = formatProviderTitle(r.provider);
+  const providerEntry = findCatalogEntry(r.provider);
+  const isDisabledProvider = Boolean(providerEntry?.disabled);
   const cleanLabel = getCleanLabel(r);
   const cardAccent = r.accent || 'default';
   const canDrag = isEditMode && currentGroup === 'none';
@@ -678,7 +692,7 @@ function AccountCard({ r, lang, isEditMode, editingCardId, currentGroup, hideSen
   const hasLimits = Array.isArray(r.limits) && r.limits.length > 0;
   const isStale = Boolean(r.stale || r.health === 'stale' || r.source === 'stale' || (Boolean(r.error) && hasLimits));
   const isFirstError = Boolean((r.health === 'error' || r.error) && !isStale && !hasLimits);
-  const isHealthyNoQuota = !hasLimits && !r.error && !r.stale && r.health === 'healthy' && r.source === 'live';
+  const isHealthyNoQuota = !isDisabledProvider && !hasLimits && !r.error && !r.stale && r.health === 'healthy' && r.source === 'live';
   const cardStatus = isStale ? 'stale' : (isFirstError ? 'error' : 'healthy');
 
   const successTimestamp = (isStale && r.lastGoodFetchedAt) ? r.lastGoodFetchedAt : r.fetchedAt;
@@ -750,12 +764,26 @@ function AccountCard({ r, lang, isEditMode, editingCardId, currentGroup, hideSen
                 <span>{t('staleBadge', lang)}</span>
               </span>
             )}
+            {isDisabledProvider && (
+              <span data-provider-status="disabled"
+                className="bg-rose-500/10 text-rose-400 border border-rose-500/20 text-[10px] font-medium px-1.5 py-0.5 rounded flex items-center gap-1 shrink-0"
+                title={providerEntry?.disabledReason?.[lang === 'tr' ? 'tr' : 'en'] ?? t('providerDisabledBanner', lang)}>
+                <span className="w-1.5 h-1.5 rounded-full bg-rose-400" />
+                <span>{t('providerDisabledBadge', lang)}</span>
+              </span>
+            )}
           </div>
           <span className="text-xs text-appTextMuted block mt-1.5">{updateLabel} {timeStr}</span>
         </div>
       </div>
 
       {/* Status notices */}
+      {isDisabledProvider && (
+        <div role="status" className="bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs px-3 py-2 rounded-xl flex items-center gap-2">
+          <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+          <span>{providerEntry?.disabledReason?.[lang === 'tr' ? 'tr' : 'en'] ?? t('providerDisabledBanner', lang)}</span>
+        </div>
+      )}
       {isStale && (
         <div role="status" aria-live="polite" className="bg-amber-500/10 border border-amber-500/20 text-amber-400 text-xs px-3 py-2 rounded-xl flex items-start gap-2.5">
           <svg className="w-4 h-4 shrink-0 mt-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
@@ -1029,6 +1057,7 @@ function getProviderHint(p: string, lang: string): ProviderHint {
 }
 
 const MANUAL_PROVIDERS = getProviderCatalog();
+const DEFAULT_MANUAL_PROVIDER = MANUAL_PROVIDERS.find(mp => !mp.disabled)?.id ?? 'openrouter';
 
 // ── Dashboard Component ──
 function Dashboard() {
@@ -1133,7 +1162,7 @@ function Dashboard() {
   const [oauthRestartRequired, setOauthRestartRequired] = useState(false);
 
   // Manual form state
-  const [manualProvider, setManualProvider] = useState('antigravity');
+  const [manualProvider, setManualProvider] = useState(DEFAULT_MANUAL_PROVIDER);
   const [manualSaving, setManualSaving] = useState(false);
 
   // Drag state
@@ -2285,6 +2314,7 @@ function Dashboard() {
 
   function handleOAuthProviderClick(handler: string, providerId: string) {
     const entry = findCatalogEntry(providerId);
+    if (entry?.disabled) return;
     const providerName = entry?.displayName[lang === 'tr' ? 'tr' : 'en'] ?? providerId;
     if (handler === 'google') startBrowserOAuth('google', providerName);
     else if (handler === 'claude') startBrowserOAuth('claude', providerName);
@@ -2316,6 +2346,8 @@ function Dashboard() {
     e.preventDefault();
     const form = e.currentTarget;
     const formData = new FormData(form);
+    const selectedProvider = formData.get('provider') as string;
+    if (findCatalogEntry(selectedProvider)?.disabled) return;
     setManualSaving(true);
     try {
       const body = {
@@ -2982,18 +3014,44 @@ function Dashboard() {
                     {OAUTH_PROVIDERS.map(op => {
                       const entry = findCatalogEntry(op.id);
                       const language = lang === 'tr' ? 'tr' : 'en';
+                      const isDisabled = Boolean(entry?.disabled);
+                      const description = isDisabled
+                        ? (entry?.disabledReason?.[language] ?? t('providerDisabledBanner', lang))
+                        : t(op.descKey, lang);
                       return (
-                        <button key={op.id} onClick={() => handleOAuthProviderClick(op.handler, op.id)}
-                          className="w-full flex items-center justify-between p-3 rounded-xl border border-appBorder bg-appMuted/40 hover:border-appAccent hover:bg-appAccentSoft transition group text-left">
+                        <button
+                          key={op.id}
+                          type="button"
+                          disabled={isDisabled}
+                          aria-disabled={isDisabled || undefined}
+                          data-provider-disabled={isDisabled ? 'true' : undefined}
+                          onClick={() => handleOAuthProviderClick(op.handler, op.id)}
+                          className={`w-full flex items-center justify-between p-3 rounded-xl border text-left transition ${
+                            isDisabled
+                              ? 'border-appBorder bg-appMuted/25 opacity-60 cursor-not-allowed'
+                              : 'border-appBorder bg-appMuted/40 hover:border-appAccent hover:bg-appAccentSoft group'
+                          }`}>
                           <div className="flex items-center gap-3 min-w-0">
-                            <div className="w-8 h-8 rounded-lg bg-appMuted flex items-center justify-center p-1.5 border border-appBorder shrink-0">{op.svg}</div>
+                            <div className={`w-8 h-8 rounded-lg bg-appMuted flex items-center justify-center p-1.5 border border-appBorder shrink-0 ${isDisabled ? 'grayscale opacity-70' : ''}`}>
+                              {op.svg}
+                            </div>
                             <div className="min-w-0">
-                              <div className="text-xs font-semibold text-appText group-hover:text-appAccent transition">{entry?.displayName[language] ?? t(op.titleKey, lang)}</div>
-                              <div className="text-[11px] text-appTextMuted">{t(op.descKey, lang)}</div>
+                              <div className={`text-xs font-semibold transition ${isDisabled ? 'text-appTextMuted' : 'text-appText group-hover:text-appAccent'}`}>
+                                {entry?.displayName[language] ?? t(op.titleKey, lang)}
+                              </div>
+                              <div className="text-[11px] text-appTextMuted">{description}</div>
                               {entry && <ProviderSupportDetails entry={entry} lang={lang} />}
                             </div>
                           </div>
-                          <span className="text-xs font-semibold text-appAccent shrink-0">{t(op.handler === 'devin' ? 'devinManualAction' : 'loginBtn', lang)}</span>
+                          {isDisabled ? (
+                            <span className="inline-flex items-center rounded-full border border-rose-500/25 bg-rose-500/10 px-2 py-0.5 text-[10px] font-semibold text-rose-400 shrink-0">
+                              {t('providerDisabledBadge', lang)}
+                            </span>
+                          ) : (
+                            <span className="text-xs font-semibold text-appAccent shrink-0">
+                              {t(op.handler === 'devin' ? 'devinManualAction' : 'loginBtn', lang)}
+                            </span>
+                          )}
                         </button>
                       );
                     })}
@@ -3104,13 +3162,18 @@ function Dashboard() {
               <form onSubmit={handleManualSave} className="space-y-4">
                 <div>
                   <label className="block text-xs font-semibold text-appTextMuted mb-1.5">{t('provider', lang)}</label>
-                  <select name="provider" value={manualProvider} onChange={e => setManualProvider(e.target.value)}
+                  <select name="provider" value={manualProvider} onChange={e => {
+                    if (!findCatalogEntry(e.target.value)?.disabled) setManualProvider(e.target.value);
+                  }}
                     className="w-full bg-appMuted border border-appBorder rounded-lg px-3.5 py-2.5 text-sm text-appText focus:border-appAccent outline-none cursor-pointer">
                     {MANUAL_PROVIDERS.map(mp => {
                       const language = lang === 'tr' ? 'tr' : 'en';
+                      const isDisabled = Boolean(mp.disabled);
                       return (
-                        <option key={mp.id} value={mp.id}>
-                          {mp.displayName[language]} — {supportTierLabel(mp.supportTier, lang)} · {quotaKindLabel(mp.quotaKind, lang)}
+                        <option key={mp.id} value={mp.id} disabled={isDisabled}>
+                          {isDisabled
+                            ? `${mp.displayName[language]} — ${t('providerDisabledBadge', lang)}`
+                            : `${mp.displayName[language]} — ${supportTierLabel(mp.supportTier, lang)} · ${quotaKindLabel(mp.quotaKind, lang)}`}
                         </option>
                       );
                     })}
@@ -3152,7 +3215,7 @@ function Dashboard() {
                 </div>
                 <div className="flex justify-end gap-2.5 pt-3 border-t border-appBorder">
                   <button type="button" onClick={closeAddModal} className="px-4 py-2 rounded-lg text-xs font-semibold bg-appMuted hover:bg-appBorder text-appText transition">{t('cancel', lang)}</button>
-                  <button type="submit" disabled={manualSaving} className="px-5 py-2 rounded-lg text-xs font-semibold bg-appAccent hover:bg-appAccentHover text-zinc-950 transition whitespace-nowrap">
+                  <button type="submit" disabled={manualSaving || Boolean(manualProviderEntry?.disabled)} className="px-5 py-2 rounded-lg text-xs font-semibold bg-appAccent hover:bg-appAccentHover text-zinc-950 transition whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed">
                     {manualSaving ? (lang === 'tr' ? 'Doğrulanıyor...' : 'Verifying...') : t('saveAndPoll', lang)}
                   </button>
                 </div>

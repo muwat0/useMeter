@@ -3,7 +3,6 @@ import { OpenRouterAdapter } from "./openrouter";
 import { DeepSeekAdapter } from "./deepseek";
 import { ClaudeAdapter } from "./claude";
 import { CodexAdapter } from "./codex";
-import { GoogleAntigravityAdapter } from "./google-antigravity";
 import { CopilotAdapter } from "./copilot";
 import { CursorAdapter } from "./cursor";
 import { XaiAdapter } from "./xai";
@@ -12,7 +11,6 @@ import { MiniMaxAdapter } from "./minimax-code";
 import { ClinePassAdapter } from "./cline-pass";
 import { DevinAdapter } from "./devin";
 import { UmansAdapter } from "./umans";
-import { GoogleGeminiCliAdapter } from "./google-gemini-cli";
 import { KimiCodeAdapter } from "./kimi-code";
 import { OpenCodeGoAdapter } from "./opencode-go";
 import { AlibabaTokenPlanAdapter } from "./alibaba-token-plan";
@@ -39,7 +37,7 @@ export function createDefaultRegistry(): ProviderRegistry {
   registry.register(new DeepSeekAdapter());
   registry.register(new ClaudeAdapter());
   registry.register(new CodexAdapter());
-  registry.register(new GoogleAntigravityAdapter());
+  // GoogleAntigravityAdapter and GoogleGeminiCliAdapter remain dormant while disabled in src/core/providers/catalog.ts.
   registry.register(new CopilotAdapter());
   registry.register(new CursorAdapter());
   registry.register(new XaiAdapter());
@@ -48,7 +46,6 @@ export function createDefaultRegistry(): ProviderRegistry {
   registry.register(new ClinePassAdapter());
   registry.register(new DevinAdapter());
   registry.register(new UmansAdapter());
-  registry.register(new GoogleGeminiCliAdapter());
   registry.register(new KimiCodeAdapter());
   registry.register(new OpenCodeGoAdapter());
   registry.register(new AlibabaTokenPlanAdapter());

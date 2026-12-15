@@ -6,7 +6,6 @@ import { AuthService } from "../src/core/auth/auth";
 import type { PasswordResetMail, PasswordResetMailer } from "../src/core/auth/password-reset-mailer";
 import { hashSessionToken } from "../src/core/crypto";
 import type { ProviderAdapter } from "../src/core/providers/adapter";
-import type { GoogleTokenResult } from "../src/core/oauth/google";
 import type { UsageReport, User } from "../src/types";
 import { createServer, type AppInstance, type ServerOptions } from "../src/server/app";
 
@@ -174,36 +173,6 @@ function accountBody(password: string): string {
 
 function resetBody(token: string, newPassword: string): string {
   return JSON.stringify({ token, newPassword });
-}
-
-const GOOGLE_ENV_KEYS = [
-  "NODE_ENV",
-  "USAGE_MASTER_KEY",
-  "GOOGLE_OAUTH_CLIENT_ID",
-  "GOOGLE_OAUTH_CLIENT_SECRET",
-  "GOOGLE_OAUTH_REDIRECT_URI",
-] as const;
-
-function snapshotGoogleEnv(): Partial<Record<(typeof GOOGLE_ENV_KEYS)[number], string>> {
-  const values: Partial<Record<(typeof GOOGLE_ENV_KEYS)[number], string>> = {};
-  for (const key of GOOGLE_ENV_KEYS) values[key] = process.env[key];
-  return values;
-}
-
-function restoreGoogleEnv(values: Partial<Record<(typeof GOOGLE_ENV_KEYS)[number], string>>): void {
-  for (const key of GOOGLE_ENV_KEYS) {
-    const value = values[key];
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  }
-}
-
-function configureEmbeddedGoogleClient(): void {
-  process.env["NODE_ENV"] = "production";
-  process.env["USAGE_MASTER_KEY"] = "account-lifecycle-test-master-key";
-  process.env["GOOGLE_OAUTH_CLIENT_ID"] = "";
-  process.env["GOOGLE_OAUTH_CLIENT_SECRET"] = "";
-  process.env["GOOGLE_OAUTH_REDIRECT_URI"] = "https://usemeter.example.com/api/oauth/google/callback";
 }
 
 describe("account lifecycle backend behavior", () => {
@@ -994,34 +963,46 @@ describe("account lifecycle backend behavior", () => {
   });
 
   it("denies an OAuth credential that returns after password change revoked its owner flow", async () => {
-    const env = snapshotGoogleEnv();
-    configureEmbeddedGoogleClient();
     const providerStarted = deferred();
     const providerReturned = deferred();
     const providerGate = deferred();
-    const adapter = createProviderAdapter("antigravity", async credential => {
+    const adapter = createProviderAdapter("anthropic", async credential => {
       providerStarted.resolve();
       await providerGate.promise;
       providerReturned.resolve();
       return healthyReport(credential);
     });
-    const options: ServerOptions = {
-      googleOAuthExchange: async (): Promise<GoogleTokenResult> => ({
-        accessToken: "synthetic-oauth-access-token",
-        refreshToken: "synthetic-oauth-refresh-token",
-        email: "oauth-account@example.test",
-      }),
-    };
-    const harness = createHarness({ adapter, serverOptions: options });
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url === "https://api.anthropic.com/v1/oauth/token") {
+        return new Response(
+          JSON.stringify({
+            access_token: "synthetic-oauth-access-token",
+            refresh_token: "synthetic-oauth-refresh-token",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url === "https://api.anthropic.com/api/oauth/user_profile") {
+        return new Response(
+          JSON.stringify({ email: "oauth-account@example.test" }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      throw new Error(`Unexpected fetch URL in account lifecycle OAuth test: ${url}`);
+    }) as typeof fetch;
+
+    const harness = createHarness({ adapter });
     try {
       const account = await registerUser(harness.auth, "oauth-revocation@example.test");
-      const initiation = await harness.app.request("/api/oauth/google/initiate", {
+      const initiation = await harness.app.request("/api/oauth/claude/initiate", {
         method: "POST",
         headers: { Cookie: account.cookie },
       });
       expect(initiation.status).toBe(200);
-      const initiationBody = await initiation.json() as { data: { sessionId: string } };
-      const callbackInput = new URL("http://127.0.0.1:51121/oauth-callback");
+      const initiationBody = await initiation.json() as { data: { sessionId: string; redirectUri: string } };
+      const callbackInput = new URL(initiationBody.data.redirectUri);
       callbackInput.searchParams.set("code", "synthetic-oauth-code");
       callbackInput.searchParams.set("state", initiationBody.data.sessionId);
 
@@ -1045,9 +1026,9 @@ describe("account lifecycle backend behavior", () => {
       expect(harness.vault.listCredentials(account.user.id)).toHaveLength(0);
       expect(harness.vault.getLatestUsage(account.user.id)).toHaveLength(0);
     } finally {
+      globalThis.fetch = originalFetch;
       providerGate.resolve();
       await closeHarness(harness);
-      restoreGoogleEnv(env);
     }
   });
 

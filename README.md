@@ -45,7 +45,7 @@ Tokens can be created and managed directly in the dashboard under **Settings (âš
 
 ## Provider support and verification
 
-The catalog contains the repository's 17 canonical provider adapters. Its tier describes evidence, not an availability promise: `live_verified` means real-provider telemetry has been observed for the listed provider; `connection_verified` means a real connection succeeded but quota telemetry has not been observed; `synthetic_only` means implementation/tests exist without live verification. This does not establish support for every account, plan, region, or authorization path.
+The catalog contains the repository's 17 provider entries (15 active adapters in `createDefaultRegistry()`, plus `antigravity` and `google-gemini-cli`, which are currently disabled with dormant adapter/OAuth code). Its tier describes evidence, not an availability promise: `live_verified` means real-provider telemetry has been observed for the listed provider; `connection_verified` means a real connection succeeded but quota telemetry has not been observed; `synthetic_only` means implementation/tests exist without live verification. This does not establish support for every account, plan, region, or authorization path.
 
 | Provider (canonical ID) | Evidence tier | Auth modes | Telemetry kind | Onboarding notes |
 | --- | --- | --- | --- | --- |
@@ -53,7 +53,7 @@ The catalog contains the repository's 17 canonical provider adapters. Its tier d
 | DeepSeek (`deepseek`) | `synthetic_only` | `api_key` | `balance_usd` | DeepSeek Platform API key; returned balance fields depend on the account. |
 | Anthropic Claude (`anthropic`) | `synthetic_only` | `oauth_loopback_paste` | `window_percent` | Use a compatible Claude Code OAuth token or paste the callback response. Anthropic API keys are not accepted by the usage endpoint. |
 | OpenAI ChatGPT / Codex (`openai-codex`) | `live_verified` | `oauth_device` | `window_percent` | Live verification covers observed Codex usage-window telemetry, not every plan or quota surface. |
-| Antigravity (`antigravity`) | `synthetic_only` | `oauth_loopback_paste`, `oauth_callback` | `window_percent` | Hosted setup without operator-owned Google Web OAuth credentials uses the embedded desktop client and requires pasting the full loopback callback URL. An operator-owned Web client with its exact public HTTPS callback enables hosted callback completion. |
+| Antigravity (`antigravity`) | `synthetic_only` (disabled) | `oauth_loopback_paste`, `oauth_callback` | `window_percent` | **Currently disabled**: new connections, OAuth initiation/callbacks, and quota polling are blocked; adapter and OAuth helpers remain dormant in the repository. |
 | GitHub Copilot (`github-copilot`) | `live_verified` | `oauth_device` | `window_percent` | Live verification covers observed Copilot quota telemetry; plan/seat eligibility remains provider-controlled. |
 | Cursor (`cursor`) | `live_verified` | `oauth_device`, `session_cookie` | `window_percent` | Browser OAuth or a compatible Cursor session token/cookie; live verification covers observed usage-window telemetry. |
 | xAI Grok (`xai-oauth`) | `live_verified` | `oauth_device` | `window_percent` | Live verification covers observed OAuth usage-percentage telemetry. An xAI API key is not a substitute for the OAuth credential. |
@@ -62,7 +62,7 @@ The catalog contains the repository's 17 canonical provider adapters. Its tier d
 | Cline Pass (`cline-pass`) | `synthetic_only` | `api_key` | `window_percent` | Reports percentage-based usage windows, not a monetary balance or token-credit balance. |
 | Devin (`devin`) | `synthetic_only` | `oauth_callback`, `session_cookie` | `token_credits` | Only a compatible existing Devin CLI session token is supported; `cog_` V3 PATs are unsupported. Hosted OAuth redirect compatibility is experimental and unverified. |
 | Umans (`umans`) | `synthetic_only` | `api_key` | `token_credits` | Reports provider request counters and available plan data, not a USD balance. |
-| Google Gemini CLI (`google-gemini-cli`) | `synthetic_only` | `oauth_loopback_paste` | `window_percent` | Separate from Antigravity; OAuth completion requires pasting the registered loopback callback URL. |
+| Google Gemini CLI (`google-gemini-cli`) | `synthetic_only` (disabled) | `oauth_loopback_paste` | `window_percent` | **Currently disabled**: separate from Antigravity; new connections, OAuth initiation, and quota polling are blocked while adapter/OAuth code remains dormant. |
 | Kimi Code (`kimi-code`) | `connection_verified` | `oauth_device` | `window_percent` | Account connected; provider reports no quota data. This neutral result does not establish membership, plan, or region; standard API keys are not accepted. |
 | OpenCode Go (`opencode-go`) | `synthetic_only` | `api_key` | `window_percent` | Requires an API key for an active OpenCode Go subscription. |
 | Alibaba Qwen (`alibaba-token-plan`) | `synthetic_only` | `api_key`, `session_cookie` | `window_percent` | Requires a supported token-plan API key and console session cookie; OAuth credentials are not supported. |

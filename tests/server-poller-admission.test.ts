@@ -446,17 +446,7 @@ describe("bounded poller HTTP admission", () => {
       vault.close();
     }
   });
-  it("localizes terminal public Google callback capacity responses and marks them restart-required", async () => {
-    const environmentKeys = [
-      "NODE_ENV",
-      "GOOGLE_OAUTH_CLIENT_ID",
-      "GOOGLE_OAUTH_CLIENT_SECRET",
-      "GOOGLE_OAUTH_REDIRECT_URI",
-      "CREDENTIAL_METADATA_ENCRYPTION",
-      "USAGE_MASTER_KEY",
-    ] as const;
-    const savedEnvironment = new Map<string, string | undefined>();
-    for (const key of environmentKeys) savedEnvironment.set(key, process.env[key]);
+  it("localizes terminal public OpenRouter callback capacity responses and marks them restart-required", async () => {
     const activeStarted = Promise.withResolvers<void>();
     const releaseActive = Promise.withResolvers<void>();
     let context: TestContext | undefined;
@@ -465,15 +455,8 @@ describe("bounded poller HTTP admission", () => {
     let exchangeCount = 0;
 
     try {
-      process.env["NODE_ENV"] = "production";
-      process.env["GOOGLE_OAUTH_CLIENT_ID"] = "synthetic-capacity-client.apps.googleusercontent.com";
-      process.env["GOOGLE_OAUTH_CLIENT_SECRET"] = "synthetic-capacity-client-secret";
-      process.env["GOOGLE_OAUTH_REDIRECT_URI"] = "https://usemeter.example.com/api/oauth/google/callback";
-      process.env["CREDENTIAL_METADATA_ENCRYPTION"] = "";
-      process.env["USAGE_MASTER_KEY"] = "synthetic-capacity-test-master-key";
-
       const testContext = createTestContext(
-        ["synthetic-a", "synthetic-b", "antigravity"],
+        ["synthetic-a", "synthetic-b", "openrouter"],
         {
           maxConcurrentGlobal: 1,
           maxConcurrentPerProvider: 1,
@@ -482,30 +465,30 @@ describe("bounded poller HTTP admission", () => {
           admissionTimeoutMs: 2_000,
         },
         {
-          googleOAuthExchange: async () => {
+          openRouterOAuthExchange: async () => {
             exchangeCount++;
             return {
-              accessToken: `synthetic-google-access-${exchangeCount}`,
-              email: `capacity-google-${exchangeCount}@example.com`,
+              apiKey: `sk-or-synthetic-${exchangeCount}`,
+              label: `capacity-openrouter-${exchangeCount}@example.com`,
             };
           },
         },
       );
       context = testContext;
-      const owner = await registerUser(testContext.app, "google-capacity-owner@example.com");
+      const owner = await registerUser(testContext.app, "openrouter-capacity-owner@example.com");
       const credentialA = await addCredential(testContext.app, owner.cookie, {
         provider: "synthetic-a",
         accountLabel: "A account",
-        secret: "google-capacity-active-secret",
+        secret: "openrouter-capacity-active-secret",
       });
       const credentialB = await addCredential(testContext.app, owner.cookie, {
         provider: "synthetic-b",
         accountLabel: "B account",
-        secret: "google-capacity-queued-secret",
+        secret: "openrouter-capacity-queued-secret",
       });
 
       testContext.tracker.beforeFetch = async credential => {
-        if (credential.secret === "google-capacity-active-secret") {
+        if (credential.secret === "openrouter-capacity-active-secret") {
           activeStarted.resolve();
           await releaseActive.promise;
         }
@@ -528,21 +511,21 @@ describe("bounded poller HTTP admission", () => {
           message: "Rate limit exceeded. Please wait before polling again.",
         },
       ]) {
-        const initiation = await Promise.resolve(testContext.app.request("/api/oauth/google/initiate", {
+        const initiation = await Promise.resolve(testContext.app.request("/api/oauth/openrouter/initiate", {
           method: "POST",
           headers: { Cookie: owner.cookie },
         }));
         expect(initiation.status).toBe(200);
         const initiationBody = await initiation.json() as { data?: { sessionId?: string } };
         const sessionId = initiationBody.data?.sessionId;
-        if (!sessionId) throw new Error("Google initiation omitted its session ID.");
+        if (!sessionId) throw new Error("OpenRouter initiation omitted its session ID.");
 
         const callbackQuery = new URLSearchParams({
-          code: "synthetic-redeemed-google-code",
+          code: "synthetic-redeemed-openrouter-code",
           state: sessionId,
         });
         const callback = await Promise.resolve(testContext.app.request(
-          `/api/oauth/google/callback?${callbackQuery.toString()}`,
+          `/api/oauth/openrouter/callback?${callbackQuery.toString()}`,
           { headers: { "Accept-Language": locale.acceptLanguage } },
         ));
         expect(callback.status).toBe(429);
@@ -554,8 +537,8 @@ describe("bounded poller HTTP admission", () => {
         expect(html).toContain(`data-restart-required="true"`);
         expect(html).toContain(locale.title);
         expect(html).toContain(locale.message);
-        expect(html).not.toContain("synthetic-redeemed-google-code");
-        expect(html).not.toContain("synthetic-google-access-");
+        expect(html).not.toContain("synthetic-redeemed-openrouter-code");
+        expect(html).not.toContain("sk-or-synthetic-");
 
         const status = await Promise.resolve(testContext.app.request(
           `/api/oauth/status/${encodeURIComponent(sessionId)}`,
@@ -566,8 +549,8 @@ describe("bounded poller HTTP admission", () => {
       }
 
       expect(exchangeCount).toBe(2);
-      expect(testContext.vault.listCredentials(owner.id).some(credential => credential.provider === "antigravity")).toBe(false);
-      expect(testContext.tracker.calls.some(call => call.provider === "antigravity")).toBe(false);
+      expect(testContext.vault.listCredentials(owner.id).some(credential => credential.provider === "openrouter")).toBe(false);
+      expect(testContext.tracker.calls.some(call => call.provider === "openrouter")).toBe(false);
     } finally {
       releaseActive.resolve();
       const pending: Promise<unknown>[] = [];
@@ -576,11 +559,6 @@ describe("bounded poller HTTP admission", () => {
       await Promise.allSettled(pending);
       context?.poller.stop();
       context?.vault.close();
-      for (const key of environmentKeys) {
-        const value = savedEnvironment.get(key);
-        if (value === undefined) delete process.env[key];
-        else process.env[key] = value;
-      }
     }
   });
 });

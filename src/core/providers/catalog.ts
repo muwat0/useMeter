@@ -17,6 +17,8 @@ export interface ProviderCatalogEntry {
   readonly supportTier: ProviderSupportTier;
   readonly quotaKind: ProviderQuotaKind;
   readonly helpHint: Readonly<{ en: string; tr: string }>;
+  readonly disabled?: boolean;
+  readonly disabledReason?: Readonly<{ en: string; tr: string }>;
 }
 
 function freezeCatalog<const T extends readonly ProviderCatalogEntry[]>(entries: T): T {
@@ -25,6 +27,7 @@ function freezeCatalog<const T extends readonly ProviderCatalogEntry[]>(entries:
     Object.freeze(entry.aliases);
     Object.freeze(entry.authModes);
     Object.freeze(entry.helpHint);
+    if (entry.disabledReason) Object.freeze(entry.disabledReason);
     Object.freeze(entry);
   }
   return Object.freeze(entries);
@@ -86,9 +89,14 @@ export const PROVIDER_CATALOG = freezeCatalog([
     authModes: ["oauth_loopback_paste", "oauth_callback"],
     supportTier: "synthetic_only",
     quotaKind: "window_percent",
+    disabled: true,
+    disabledReason: {
+      en: "Antigravity connections are currently disabled.",
+      tr: "Antigravity bağlantısı şu anda devre dışı.",
+    },
     helpHint: {
-      en: "Hosted setup without operator-owned Google Web OAuth credentials uses the embedded desktop client and requires pasting the full loopback callback URL. Configure an operator-owned Web client and its exact public HTTPS callback URI for hosted callback completion.",
-      tr: "Yöneticiye ait Google Web OAuth kimlik bilgileri olmadan barındırılan kurulum, gömülü masaüstü istemcisini kullanır ve tam loopback callback URL'sinin yapıştırılmasını gerektirir. Barındırılan callback'i tamamlamak için yöneticiye ait Web istemcisini ve tam public HTTPS callback URI'sini yapılandırın.",
+      en: "Antigravity connections and quota polling are currently disabled. Existing accounts are not polled and new connections cannot be added.",
+      tr: "Antigravity bağlantısı ve kota sorgulaması şu anda devre dışı. Mevcut hesaplar sorgulanmaz ve yeni bağlantı eklenemez.",
     },
   },
   {
@@ -194,9 +202,14 @@ export const PROVIDER_CATALOG = freezeCatalog([
     authModes: ["oauth_loopback_paste"],
     supportTier: "synthetic_only",
     quotaKind: "window_percent",
+    disabled: true,
+    disabledReason: {
+      en: "Google Gemini CLI connections are currently disabled.",
+      tr: "Google Gemini CLI bağlantısı şu anda devre dışı.",
+    },
     helpHint: {
-      en: "Complete the Gemini CLI OAuth flow and paste the full registered loopback callback URL. This adapter is separate from Antigravity and has not been live-verified.",
-      tr: "Gemini CLI OAuth akışını tamamlayıp kayıtlı loopback callback URL'sinin tamamını yapıştırın. Bu adaptör Antigravity'den ayrıdır ve canlı doğrulanmamıştır.",
+      en: "Google Gemini CLI connections and quota polling are currently disabled. Existing accounts are not polled and new connections cannot be added.",
+      tr: "Google Gemini CLI bağlantısı ve kota sorgulaması şu anda devre dışı. Mevcut hesaplar sorgulanmaz ve yeni bağlantı eklenemez.",
     },
   },
   {
@@ -247,4 +260,20 @@ export function findCatalogEntry(idOrAlias: string): ProviderCatalogEntry | unde
   return PROVIDER_CATALOG.find(entry =>
     entry.id === normalized || entry.aliases.some(alias => alias === normalized),
   );
+}
+
+export function isProviderDisabled(idOrAlias: string): boolean {
+  return Boolean(findCatalogEntry(idOrAlias)?.disabled);
+}
+
+export function getDisabledProviderReason(
+  idOrAlias: string,
+  lang: "en" | "tr" = "en",
+): string | undefined {
+  const entry = findCatalogEntry(idOrAlias);
+  if (!entry?.disabled) return undefined;
+  return entry.disabledReason?.[lang]
+    ?? (lang === "tr"
+      ? `${entry.displayName.tr} bağlantısı şu anda devre dışı.`
+      : `${entry.displayName.en} connections are currently disabled.`);
 }

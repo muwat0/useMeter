@@ -33,7 +33,7 @@ import {
   resolveClientIp,
 } from "./security";
 import { APP_VERSION } from "../version";
-import { getProviderCatalog } from "../core/providers/catalog";
+import { getDisabledProviderReason, getProviderCatalog, isProviderDisabled } from "../core/providers/catalog";
 import { join } from "path";
 import { renderAccountRecoveryPageHtml } from "./account-pages";
 import { LEGAL_PAGE_PREFERENCE_SCRIPT, renderLegalPageHtml } from "./legal-pages";
@@ -45,9 +45,6 @@ import {
   initiateCodexDeviceAuth,
   pollCodexDeviceAuth,
   exchangeCodexToken,
-  initiateGoogleAuth,
-  exchangeGoogleCode,
-  validateGoogleOAuthConfig,
   initiateClaudeAuth,
   exchangeClaudeCode,
   initiateCopilotDeviceAuth,
@@ -58,8 +55,6 @@ import {
   pollXaiDeviceAuth,
   initiateKimiDeviceAuth,
   pollKimiDeviceAuth,
-  initiateGeminiCliAuth,
-  exchangeGeminiCliCode,
   initiateOpenRouterAuth,
   exchangeOpenRouterCode,
   initiateZaiAuth,
@@ -71,8 +66,6 @@ import {
 } from "../core/oauth";
 import {
   CLAUDE_REDIRECT_URI,
-  GEMINI_CLI_REDIRECT_URI,
-  GOOGLE_EMBEDDED_REDIRECT_URI as GOOGLE_LOOPBACK_CALLBACK_URI,
   ZAI_REDIRECT_URI,
   parseOAuthCallbackParameters,
   parseOAuthManualInput,
@@ -173,10 +166,6 @@ function oauthExpiresInSeconds(providerExpiresIn?: number): number {
 }
 
 interface PendingOAuthData {
-  googleVerifier?: string;
-  googleClientId?: string;
-  googleClientSecret?: string;
-  googleRedirectUri?: string;
   devinVerifier?: string;
   callbackVerifier?: string;
   openRouterCallbackUrl?: string;
@@ -186,10 +175,6 @@ interface PendingOAuthData {
 
 function clearOAuthSecrets(data: PendingOAuthData | undefined): void {
   if (!data) return;
-  data.googleVerifier = undefined;
-  data.googleClientId = undefined;
-  data.googleClientSecret = undefined;
-  data.googleRedirectUri = undefined;
   data.devinVerifier = undefined;
   data.callbackVerifier = undefined;
   data.openRouterCallbackUrl = undefined;
@@ -326,7 +311,6 @@ export interface ServerOptions {
   rateLimiter?: RateLimiter;
   assetRevision?: string;
   distDir?: string;
-  googleOAuthExchange?: typeof exchangeGoogleCode;
   openRouterOAuthExchange?: typeof exchangeOpenRouterCode;
   oauthNow?: () => number;
   notificationDispatcher?: NotificationDispatcher;
@@ -447,6 +431,17 @@ export function createServer(
     oauthSessions.fail(session, POLLER_ADMISSION_MESSAGE);
   }
 
+  function disabledProviderJsonResponse(c: AppContext, provider: string) {
+    return c.json(
+      {
+        success: false,
+        errorCode: "PROVIDER_DISABLED",
+        error: getDisabledProviderReason(provider) ?? `Provider "${provider}" is currently disabled.`,
+      },
+      403,
+    );
+  }
+
   function reserveOAuth(c: AppContext, ownerId: string, provider: string): PendingOAuthSession | undefined {
     const requestToken = c.get("sessionToken");
     if (!auth.isSessionActive(ownerId, requestToken)) return undefined;
@@ -520,7 +515,6 @@ export function createServer(
     else requestSignal.addEventListener("abort", cancel, { once: true });
     return () => requestSignal.removeEventListener("abort", cancel);
   }
-  const googleOAuthExchange = options?.googleOAuthExchange ?? exchangeGoogleCode;
   const openRouterOAuthExchange = options?.openRouterOAuthExchange ?? exchangeOpenRouterCode;
 
   async function completeOpenRouterOAuthCredential(
@@ -549,62 +543,12 @@ export function createServer(
   }
 
 
-  async function validateAndSaveGoogleCredential(
-    session: PendingOAuthSession,
-    code: string,
-    verifier: string,
-    config: { clientId: string; clientSecret: string; redirectUri: string },
-  ) {
-    session.data.googleVerifier = undefined;
-    const tokens = await googleOAuthExchange(code, verifier, config, session.signal);
-    if (!oauthAuthorityActive(session)) throw new Error("Authorization session is no longer authorized");
-    session.signal.throwIfAborted();
-    const accountLabel = tokens.email?.trim() || "Antigravity";
-    const refreshToken = tokens.refreshToken?.trim() ? tokens.refreshToken : undefined;
-    const saved = await poller.validateAndSaveCredential(session.ownerId, {
-      ownerId: session.ownerId,
-      provider: "antigravity",
-      accountLabel,
-      credentialType: "oauth",
-      secret: tokens.accessToken,
-      metadata: {
-        refreshToken,
-        email: tokens.email,
-        ...(refreshToken
-          ? {
-              googleOAuthClientId: config.clientId,
-              googleOAuthClientSecret: config.clientSecret,
-            }
-          : {}),
-      },
-    }, "preserve", {
-      signal: session.signal,
-      beforeCommit: () => oauthAuthorityActive(session) && oauthSessions.admitCommit(session),
-    });
-    return { saved, accountLabel };
-  }
-
   async function completeManualOAuthCredential(
     session: PendingOAuthSession,
     code: string,
   ): Promise<{ saved: StoredCredential; accountLabel: string } | null> {
     if (!oauthSessions.isActive(session) || !oauthAuthorityActive(session)) return null;
     switch (session.provider) {
-      case "antigravity": {
-        const verifier = session.data.googleVerifier;
-        const clientId = session.data.googleClientId;
-        const clientSecret = session.data.googleClientSecret;
-        const redirectUri = session.data.googleRedirectUri;
-        if (!verifier || !clientId || !clientSecret || redirectUri !== GOOGLE_LOOPBACK_CALLBACK_URI) {
-          throw new Error("Authorization session invalid");
-        }
-        const result = await validateAndSaveGoogleCredential(session, code, verifier, {
-          clientId,
-          clientSecret,
-          redirectUri,
-        });
-        return { saved: result.saved, accountLabel: result.accountLabel };
-      }
       case "anthropic": {
         const verifier = session.data.callbackVerifier;
         if (!verifier) throw new Error("Authorization session invalid");
@@ -647,27 +591,6 @@ export function createServer(
           metadata: {
             refreshToken: tokens.refreshToken,
             email: accountLabel !== "Claude Pro/Max" ? accountLabel : undefined,
-          },
-        }, "preserve", {
-          signal: session.signal,
-          beforeCommit: () => oauthAuthorityActive(session) && oauthSessions.admitCommit(session),
-        });
-        return { saved, accountLabel };
-      }
-      case "google-gemini-cli": {
-        const tokens = await exchangeGeminiCliCode(code, session.signal);
-        if (!oauthSessions.isActive(session) || !oauthAuthorityActive(session)) return null;
-        const accountLabel = tokens.email || tokens.projectId || "Gemini CLI";
-        const saved = await poller.validateAndSaveCredential(session.ownerId, {
-          ownerId: session.ownerId,
-          provider: "google-gemini-cli",
-          accountLabel,
-          credentialType: "oauth",
-          secret: tokens.accessToken,
-          metadata: {
-            refreshToken: tokens.refreshToken,
-            email: tokens.email,
-            projectId: tokens.projectId,
           },
         }, "preserve", {
           signal: session.signal,
@@ -1495,6 +1418,9 @@ export function createServer(
       if (!cred) {
         return c.json({ success: false, error: "Credential not found" }, 404);
       }
+      if (isProviderDisabled(cred.provider)) {
+        return disabledProviderJsonResponse(c, cred.provider);
+      }
       const report = await poller.pollCredential(user.id, id, {
         signal: c.req.raw.signal,
         beforeCommit: () => {
@@ -1881,6 +1807,9 @@ export function createServer(
       if (!body.provider || !body.accountLabel || !body.secret) {
         return c.json({ success: false, error: "Tüm alanlar zorunludur." }, 400);
       }
+      if (isProviderDisabled(body.provider)) {
+        return disabledProviderJsonResponse(c, body.provider);
+      }
 
       let metadata = body.metadata;
       if (body.accent) {
@@ -2053,52 +1982,7 @@ export function createServer(
   });
 
   app.post("/api/oauth/google/initiate", c => {
-    const user = c.get("user");
-    let reservation: PendingOAuthSession | undefined;
-    let detachRequestAbort = NO_OP;
-    try {
-      reservation = reserveOAuth(c, user.id, "antigravity");
-      if (!reservation) return oauthCapacityResponse(c);
-      detachRequestAbort = bindOAuthReservationToRequest(c, reservation);
-      const config = validateGoogleOAuthConfig();
-      const { authUrl, verifier, state } = initiateGoogleAuth(config);
-      const sessionId = state;
-      const data: PendingOAuthData = {
-        googleVerifier: verifier,
-        googleClientId: config.clientId,
-        googleClientSecret: config.clientSecret,
-        googleRedirectUri: config.redirectUri,
-      };
-      if (!activateOAuth(reservation, sessionId, data)) {
-        oauthSessions.cancel(reservation.sessionId, user.id);
-        return c.json({ success: false, error: "Failed to initiate authorization" }, 500);
-      }
-      return c.json({
-        success: true,
-        data: {
-          authUrl,
-          sessionId,
-          redirectUri: config.redirectUri,
-          manualCallback: config.redirectUri === GOOGLE_LOOPBACK_CALLBACK_URI,
-          manualInput: config.redirectUri === GOOGLE_LOOPBACK_CALLBACK_URI ? "url" : undefined,
-          expiresIn: OAUTH_MAX_SESSION_TTL_SECONDS,
-        },
-      });
-    } catch (err) {
-      if (reservation) oauthSessions.cancel(reservation.sessionId, user.id);
-      const msg = err instanceof Error ? err.message : "";
-      if (
-        msg.includes("Public Google OAuth redirect URI requires custom GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET") ||
-        msg.includes("GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET must both be provided together") ||
-        msg.startsWith("Invalid Google OAuth redirect URI")
-      ) {
-        return c.json({ success: false, error: msg }, 400);
-      }
-      return c.json({ success: false, error: "Failed to initiate authorization" }, 500);
-    }
-    finally {
-      detachRequestAbort();
-    }
+    return disabledProviderJsonResponse(c, "antigravity");
   });
 
   app.post("/api/oauth/manual", async c => {
@@ -2120,7 +2004,7 @@ export function createServer(
     if (!sessionId) return c.json({ success: false, error: "Invalid callback request" }, 400);
 
     const session = oauthSessions.getOwned(sessionId, user.id);
-    if (!session || !["antigravity", "anthropic", "google-gemini-cli", "zai"].includes(session.provider)) {
+    if (!session || !["anthropic", "zai"].includes(session.provider)) {
       return c.json({ success: false, error: "Invalid or expired authorization session" }, 404);
     }
     if (session.status !== "pending") {
@@ -2136,28 +2020,12 @@ export function createServer(
 
     let callback: ParsedOAuthCallback | null = null;
     switch (session.provider) {
-      case "antigravity":
-        if (session.data.googleRedirectUri === GOOGLE_LOOPBACK_CALLBACK_URI) {
-          callback = parseOAuthManualInput(request["callbackInput"], {
-            mode: "url",
-            redirectUri: GOOGLE_LOOPBACK_CALLBACK_URI,
-            expectedState: session.sessionId,
-          });
-        }
-        break;
       case "anthropic":
         callback = parseOAuthManualInput(request["callbackInput"], {
           mode: "url",
           redirectUri: CLAUDE_REDIRECT_URI,
           expectedState: session.sessionId,
           allowCodeHashState: true,
-        });
-        break;
-      case "google-gemini-cli":
-        callback = parseOAuthManualInput(request["callbackInput"], {
-          mode: "url",
-          redirectUri: GEMINI_CLI_REDIRECT_URI,
-          expectedState: session.sessionId,
         });
         break;
       case "zai":
@@ -2197,79 +2065,18 @@ export function createServer(
         failPollerAdmission(session);
         return pollerAdmissionResponse(c, error, { restartRequired: true });
       }
-      const message = session.provider === "antigravity"
-        ? "Authorization failed"
-        : error instanceof Error ? error.message : "Authorization failed";
+      const message = error instanceof Error ? error.message : "Authorization failed";
       oauthSessions.fail(session, message);
       return c.json({ success: false, error: "Authorization failed" }, 400);
     }
   });
 
-  app.get("/api/oauth/google/callback", async c => {
-    const params = parseOAuthCallbackParameters(new URL(c.req.url).searchParams);
-    const session = params ? oauthSessions.get(params.state) : undefined;
-    const successPage = (title: string, message: string, color: string) =>
-      c.html(`<!doctype html><html><head><meta charset="utf-8"><title>${title}</title></head><body style="font-family:system-ui,sans-serif;background:#0a0a0b;color:${color};text-align:center;padding:50px"><h2>${title}</h2><p style="color:#a1a1aa">${message}</p><script>setTimeout(()=>window.close(),1500)</script></body></html>`);
-
-    if (!params) return c.html("Invalid authorization response.", 400);
-    if (
-      !session ||
-      session.provider !== "antigravity" ||
-      session.data.googleRedirectUri === GOOGLE_LOOPBACK_CALLBACK_URI
-    ) {
-      return c.html("Invalid or expired authorization session.", 400);
-    }
-    if (!oauthAuthorityActive(session)) {
-      oauthSessions.cancel(session.sessionId, session.ownerId);
-      return c.html("Invalid or expired authorization session.", 400);
-    }
-    if (session.status !== "pending") {
-      return c.html("Authorization response already used.", 400);
-    }
-    if (!oauthSessions.claim(session)) return c.html("Authorization response already used.", 400);
-    if (
-      !session.data.googleVerifier ||
-      !session.data.googleClientId ||
-      !session.data.googleClientSecret ||
-      !session.data.googleRedirectUri
-    ) {
-      oauthSessions.fail(session, "Authorization session invalid");
-      return c.html("Invalid or expired authorization session.", 400);
-    }
-
-    const verifier = session.data.googleVerifier;
-    const config = {
-      clientId: session.data.googleClientId,
-      clientSecret: session.data.googleClientSecret,
-      redirectUri: session.data.googleRedirectUri,
-    };
-    if (params.providerError) {
-      oauthSessions.fail(session, "Authorization was denied");
-      return successPage("Google Login Failed", "Authorization was denied. You can close this tab.", "#f43f5e");
-    }
-
-    try {
-      const { accountLabel } = await validateAndSaveGoogleCredential(
-        session,
-        params.code!,
-        verifier,
-        config,
-      );
-      if (!oauthSessions.complete(session, accountLabel)) {
-        return successPage("Google Login Failed", "Authorization session expired. You can close this tab.", "#f43f5e");
-      }
-      return successPage("Google Login Successful", "You can close this tab and return to useMeter.", "#10b981");
-    } catch (error) {
-      if (!oauthSessions.isActive(session) || !oauthAuthorityActive(session)) {
-        return successPage("Google Login Failed", "Authorization session expired. You can close this tab.", "#f43f5e");
-      }
-      if (error instanceof PollerAdmissionError) {
-        failPollerAdmission(session);
-        return pollerAdmissionHtmlResponse(c, error);
-      }
-      oauthSessions.fail(session, "Authorization failed");
-      return successPage("Google Login Failed", "Authorization failed. You can close this tab.", "#f43f5e");
-    }
+  app.get("/api/oauth/google/callback", c => {
+    const reason = escapeHtml(getDisabledProviderReason("antigravity") ?? "Antigravity connections are currently disabled.");
+    return c.html(
+      `<!doctype html><html><head><meta charset="utf-8"><title>Antigravity Disabled</title></head><body style="font-family:system-ui,sans-serif;background:#0a0a0b;color:#f43f5e;text-align:center;padding:50px"><h2>Antigravity Disabled</h2><p style="color:#a1a1aa">${reason}</p><script>setTimeout(()=>window.close(),1500)</script></body></html>`,
+      403,
+    );
   });
   app.get(OPENROUTER_CALLBACK_PATH, async c => {
     const callbackUrl = openRouterCallbackUrl(c);
@@ -2728,37 +2535,7 @@ export function createServer(
   });
 
   app.post("/api/oauth/gemini-cli/initiate", c => {
-    const user = c.get("user");
-    let reservation: PendingOAuthSession | undefined;
-    let detachRequestAbort = NO_OP;
-    try {
-      reservation = reserveOAuth(c, user.id, "google-gemini-cli");
-      if (!reservation) return oauthCapacityResponse(c);
-      detachRequestAbort = bindOAuthReservationToRequest(c, reservation);
-      const { authUrl, state, redirectUri } = initiateGeminiCliAuth();
-      if (!activateOAuth(reservation, state, {})) {
-        oauthSessions.cancel(reservation.sessionId, user.id);
-        return c.json({ success: false, error: "Failed to initiate authorization" }, 500);
-      }
-
-      return c.json({
-        success: true,
-        data: {
-          authUrl,
-          sessionId: state,
-          expiresIn: OAUTH_MAX_SESSION_TTL_SECONDS,
-          manualCallback: true,
-          manualInput: "url",
-          redirectUri,
-        },
-      });
-    } catch {
-      if (reservation) oauthSessions.cancel(reservation.sessionId, user.id);
-      return c.json({ success: false, error: "Failed to initiate authorization" }, 500);
-    }
-    finally {
-      detachRequestAbort();
-    }
+    return disabledProviderJsonResponse(c, "google-gemini-cli");
   });
 
   app.post("/api/oauth/openrouter/initiate", c => {

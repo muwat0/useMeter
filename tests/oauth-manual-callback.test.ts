@@ -5,23 +5,11 @@ import type { ProviderAdapter } from "../src/core/providers/adapter";
 import { ProviderRegistry } from "../src/core/providers/registry";
 import { PollerEngine } from "../src/core/poller/poller";
 import { StorageVault } from "../src/core/storage/vault";
-import type { GoogleOAuthConfig, GoogleTokenResult } from "../src/core/oauth/google";
 import { createServer, type AppInstance, type ServerOptions } from "../src/server/app";
 import type { StoredCredential, UsageReport } from "../src/types";
 
-const GOOGLE_ENV_KEYS = [
-  "NODE_ENV",
-  "GOOGLE_OAUTH_CLIENT_ID",
-  "GOOGLE_OAUTH_CLIENT_SECRET",
-  "GOOGLE_OAUTH_REDIRECT_URI",
-  "CREDENTIAL_METADATA_ENCRYPTION",
-  "USAGE_MASTER_KEY",
-] as const;
-const GOOGLE_LOOPBACK_CALLBACK = "http://127.0.0.1:51121/oauth-callback";
-const GOOGLE_PUBLIC_CALLBACK = "https://usemeter.example.com/api/oauth/google/callback";
-
 type ManualInput = "url";
-type ManualFlowId = "claude" | "gemini-cli" | "zai";
+type ManualFlowId = "claude" | "zai";
 
 interface ManualFlow {
   id: ManualFlowId;
@@ -49,13 +37,6 @@ const MANUAL_FLOWS: readonly ManualFlow[] = [
     redirectUri: "http://localhost:54545/callback",
   },
   {
-    id: "gemini-cli",
-    endpoint: "/api/oauth/gemini-cli/initiate",
-    provider: "google-gemini-cli",
-    manualInput: "url",
-    redirectUri: "http://127.0.0.1:8085/oauth2callback",
-  },
-  {
     id: "zai",
     endpoint: "/api/oauth/zai/initiate",
     provider: "zai",
@@ -66,9 +47,7 @@ const MANUAL_FLOWS: readonly ManualFlow[] = [
 
 const VALIDATION_PROVIDERS = [
   "anthropic",
-  "google-gemini-cli",
   "zai",
-  "antigravity",
 ] as const;
 
 type ValidationHook = (credential: StoredCredential) => void | Promise<void>;
@@ -131,18 +110,6 @@ async function initiateManual(
   expect(response.status).toBe(200);
   expect(body.success).toBe(true);
   if (!body.data) throw new Error(`Synthetic ${flow.id} OAuth initiation returned no data`);
-  return body.data;
-}
-
-async function initiateGoogle(app: AppInstance, cookie: string): Promise<OAuthInitiationData> {
-  const response = await app.request("/api/oauth/google/initiate", {
-    method: "POST",
-    headers: { Cookie: cookie },
-  });
-  const body = await response.json() as { success: boolean; data?: OAuthInitiationData };
-  expect(response.status).toBe(200);
-  expect(body.success).toBe(true);
-  if (!body.data) throw new Error("Synthetic Google OAuth initiation returned no data");
   return body.data;
 }
 
@@ -261,12 +228,6 @@ function installProviderResponses(): FetchHarness {
         return jsonResponse({ access_token: "synthetic-claude-access", refresh_token: "synthetic-claude-refresh" });
       case "https://api.anthropic.com/api/oauth/user_profile":
         return jsonResponse({ email: "claude@example.test" });
-      case "https://oauth2.googleapis.com/token":
-        return jsonResponse({ access_token: "synthetic-gemini-access", refresh_token: "synthetic-gemini-refresh" });
-      case "https://www.googleapis.com/oauth2/v1/userinfo?alt=json":
-        return jsonResponse({ email: "gemini@example.test" });
-      case "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist":
-        return jsonResponse({ cloudaicompanionProject: "synthetic-gemini-project" });
       case "https://zcode.z.ai/api/v1/oauth/token":
         return jsonResponse({
           zai: { access_token: "synthetic-zai-oauth-access" },
@@ -309,36 +270,6 @@ function requiredString(value: unknown, name: string): string {
 
 function pkceChallenge(verifier: string): string {
   return createHash("sha256").update(verifier).digest("base64url");
-}
-
-function snapshotGoogleEnv(): Partial<Record<(typeof GOOGLE_ENV_KEYS)[number], string>> {
-  const snapshot: Partial<Record<(typeof GOOGLE_ENV_KEYS)[number], string>> = {};
-  for (const key of GOOGLE_ENV_KEYS) snapshot[key] = process.env[key];
-  return snapshot;
-}
-
-function restoreGoogleEnv(snapshot: Partial<Record<(typeof GOOGLE_ENV_KEYS)[number], string>>): void {
-  for (const key of GOOGLE_ENV_KEYS) {
-    const value = snapshot[key];
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  }
-}
-
-function useHostedEmbeddedGoogleClient(): void {
-  process.env["NODE_ENV"] = "production";
-  process.env["GOOGLE_OAUTH_CLIENT_ID"] = "";
-  process.env["GOOGLE_OAUTH_CLIENT_SECRET"] = "";
-  process.env["GOOGLE_OAUTH_REDIRECT_URI"] = GOOGLE_PUBLIC_CALLBACK;
-  process.env["USAGE_MASTER_KEY"] = "synthetic-manual-google-master-key";
-}
-
-function useGoogleWebClient(): void {
-  process.env["NODE_ENV"] = "production";
-  process.env["GOOGLE_OAUTH_CLIENT_ID"] = "synthetic-web-client.apps.googleusercontent.com";
-  process.env["GOOGLE_OAUTH_CLIENT_SECRET"] = "synthetic-web-client-secret";
-  process.env["GOOGLE_OAUTH_REDIRECT_URI"] = GOOGLE_PUBLIC_CALLBACK;
-  process.env["USAGE_MASTER_KEY"] = "synthetic-manual-google-master-key";
 }
 
 describe("listener-free manual OAuth callbacks", () => {
@@ -408,52 +339,6 @@ describe("listener-free manual OAuth callbacks", () => {
     }
   });
 
-  it("keeps embedded Google manual sessions pending for two simultaneous owners", async () => {
-    const env = snapshotGoogleEnv();
-    useHostedEmbeddedGoogleClient();
-    const { vault, app, auth } = context();
-    const noNetwork = installFetch(call => {
-      throw new Error(`Concurrent Google initiation reached provider exchange: ${call.url}`);
-    });
-    const sessions: OwnedSession[] = [];
-    try {
-      const alice = await register(auth, "manual-google-concurrent-alice@example.test");
-      const bob = await register(auth, "manual-google-concurrent-bob@example.test");
-      const [aliceData, bobData] = await Promise.all([
-        initiateGoogle(app, alice.cookie),
-        initiateGoogle(app, bob.cookie),
-      ]);
-      expect(aliceData.manualCallback).toBe(true);
-      expect(aliceData.manualInput).toBe("url");
-      expect(aliceData.sessionId).not.toBe(bobData.sessionId);
-      sessions.push(
-        { cookie: alice.cookie, sessionId: aliceData.sessionId },
-        { cookie: bob.cookie, sessionId: bobData.sessionId },
-      );
-
-      for (const [owner, data] of [[alice, aliceData], [bob, bobData]] as const) {
-        const pending = await status(app, owner.cookie, data.sessionId);
-        expect(pending.status).toBe(200);
-        expect(await pending.json()).toMatchObject({ status: "pending", provider: "antigravity" });
-      }
-      const foreign = await postManual(
-        app,
-        bob.cookie,
-        aliceData.sessionId,
-        callbackUrl(GOOGLE_LOOPBACK_CALLBACK, aliceData.sessionId),
-      );
-      expect(foreign.status).toBe(404);
-      expect((await (await status(app, alice.cookie, aliceData.sessionId)).json() as { status: string }).status)
-        .toBe("pending");
-      expect(noNetwork.calls).toHaveLength(0);
-    } finally {
-      await cancelSessions(app, sessions);
-      noNetwork.restore();
-      vault.close();
-      restoreGoogleEnv(env);
-    }
-  });
-
   it("rejects malformed and ambiguous callback inputs before exchange", async () => {
     const { vault, app, auth } = context();
     const unexpected = installFetch(call => {
@@ -504,7 +389,7 @@ describe("listener-free manual OAuth callbacks", () => {
           invalidInputs.push(
             "synthetic-claude-raw-code",
             "synthetic-claude-code#wrong-state",
-            callbackUrl(MANUAL_FLOWS.find(candidate => candidate.id === "gemini-cli")!.redirectUri!, data.sessionId),
+            callbackUrl(MANUAL_FLOWS.find(candidate => candidate.id === "zai")!.redirectUri!, data.sessionId),
           );
         } else {
           invalidInputs.push("synthetic-raw-code", `synthetic-raw-code#${data.sessionId}`);
@@ -540,7 +425,7 @@ describe("listener-free manual OAuth callbacks", () => {
     const sessions: OwnedSession[] = [];
     try {
       const owner = await register(auth, "manual-oauth-provider-denial@example.test");
-      const flow = MANUAL_FLOWS.find(candidate => candidate.id === "gemini-cli")!;
+      const flow = MANUAL_FLOWS.find(candidate => candidate.id === "zai")!;
       const data = await initiateManual(app, owner.cookie, flow);
       sessions.push({ cookie: owner.cookie, sessionId: data.sessionId });
       const callbackInput = `${flow.redirectUri!}?error=access_denied&state=${encodeURIComponent(data.sessionId)}`;
@@ -573,7 +458,6 @@ describe("listener-free manual OAuth callbacks", () => {
       const otherOwner = await register(auth, "manual-oauth-preserve-other@example.test");
       const labels: Record<ManualFlowId, string> = {
         claude: "claude@example.test",
-        "gemini-cli": "gemini@example.test",
         zai: "zai@example.test",
       };
 
@@ -583,7 +467,7 @@ describe("listener-free manual OAuth callbacks", () => {
           provider: flow.provider,
           accountLabel: labels[flow.id],
           accent: "violet",
-          credentialType: flow.id === "claude" || flow.id === "gemini-cli" ? "oauth" : "api_key",
+          credentialType: flow.id === "claude" ? "oauth" : "api_key",
           secret: `synthetic-${flow.id}-original-secret`,
           metadata: {
             refreshToken: `synthetic-${flow.id}-original-refresh`,
@@ -652,7 +536,7 @@ describe("listener-free manual OAuth callbacks", () => {
     }
   });
 
-  it("completes all three manual provider routes and preserves PKCE verifier continuity", async () => {
+  it("completes active manual provider routes and preserves PKCE verifier continuity", async () => {
     const { vault, app, auth } = context();
     const upstream = installProviderResponses();
     const sessions: OwnedSession[] = [];
@@ -660,7 +544,6 @@ describe("listener-free manual OAuth callbacks", () => {
       const owner = await register(auth, "manual-oauth-complete@example.test");
       const issuedCodes = new Map<ManualFlowId, string>([
         ["claude", "synthetic-claude-callback-code"],
-        ["gemini-cli", "synthetic-gemini-callback-code"],
         ["zai", "synthetic-zai-callback-code"],
       ]);
       const completions = new Map<ManualFlowId, { data: OAuthInitiationData; input: string }>();
@@ -693,21 +576,6 @@ describe("listener-free manual OAuth callbacks", () => {
       expect(pkceChallenge(claudeVerifier)).toBe(claudeChallenge);
       expect(claudeTokenBody["redirect_uri"]).toBe("http://localhost:54545/callback");
 
-
-      const gemini = completions.get("gemini-cli")!;
-      const geminiAuth = new URL(gemini.data.authUrl);
-      const geminiCall = upstream.calls.find(call => call.url === "https://oauth2.googleapis.com/token");
-      if (!geminiCall) throw new Error("Synthetic Gemini token request was not captured");
-      const geminiBody = new URLSearchParams(geminiCall.body);
-      expect(requiredString(geminiBody.get("code"), "Gemini authorization code"))
-        .toBe(requiredString(issuedCodes.get("gemini-cli"), "Gemini initiated code"));
-      expect(requiredString(geminiBody.get("client_id"), "Gemini token client"))
-        .toBe(requiredString(geminiAuth.searchParams.get("client_id"), "Gemini authorization client"));
-      expect(requiredString(geminiBody.get("redirect_uri"), "Gemini token redirect URI"))
-        .toBe(requiredString(gemini.data.redirectUri, "Gemini initiated redirect URI"));
-      expect(requiredString(geminiAuth.searchParams.get("state"), "Gemini authorization state"))
-        .toBe(gemini.data.sessionId);
-
       const zai = completions.get("zai")!;
       const zaiAuth = new URL(zai.data.authUrl);
       const zaiCall = upstream.calls.find(call => call.url === "https://zcode.z.ai/api/v1/oauth/token");
@@ -724,7 +592,6 @@ describe("listener-free manual OAuth callbacks", () => {
 
       const expectedCredentials = [
         { provider: "anthropic", label: "claude@example.test", secret: "synthetic-claude-access" },
-        { provider: "google-gemini-cli", label: "gemini@example.test", secret: "synthetic-gemini-access" },
         { provider: "zai", label: "zai@example.test", secret: "synthetic-zai-key-id.synthetic-zai-secret" },
       ];
       for (const expected of expectedCredentials) {
@@ -812,120 +679,28 @@ describe("listener-free manual OAuth callbacks", () => {
     }
   });
 
-
-  it("migrates embedded Google manual completion to the generic endpoint", async () => {
-    const env = snapshotGoogleEnv();
-    useHostedEmbeddedGoogleClient();
-    let exchange: { code: string; verifier: string; config?: Partial<GoogleOAuthConfig> } | undefined;
-    const { vault, app, auth } = context({
-      googleOAuthExchange: async (code, verifier, config): Promise<GoogleTokenResult> => {
-        exchange = { code, verifier, config };
-        return {
-          accessToken: "synthetic-embedded-google-access",
-          refreshToken: "synthetic-embedded-google-refresh",
-          email: "embedded-google@example.test",
-        };
-      },
-    });
+  it("blocks disabled Google and Gemini CLI OAuth initiation without opening sessions", async () => {
+    const { vault, app, auth } = context();
     const noNetwork = installFetch(call => {
-      throw new Error(`Embedded Google manual flow made an unexpected fetch: ${call.url}`);
+      throw new Error(`Disabled OAuth route invoked fetch: ${call.url}`);
     });
-    const sessions: OwnedSession[] = [];
     try {
-      const owner = await register(auth, "manual-embedded-google@example.test");
-      const data = await initiateGoogle(app, owner.cookie);
-      expect(data.manualCallback).toBe(true);
-      expect(data.manualInput).toBe("url");
-      expect(data.redirectUri).toBe(GOOGLE_LOOPBACK_CALLBACK);
-      expect(new URL(data.authUrl).searchParams.get("redirect_uri")).toBe(GOOGLE_LOOPBACK_CALLBACK);
-      expect(new URL(data.authUrl).searchParams.get("state")).toBe(data.sessionId);
-      sessions.push({ cookie: owner.cookie, sessionId: data.sessionId });
-
-      const input = callbackUrl(GOOGLE_LOOPBACK_CALLBACK, data.sessionId, "synthetic-embedded-google-code");
-      const response = await postManual(app, owner.cookie, data.sessionId, input);
-      expect(response.status).toBe(200);
-      expect(await response.json()).toMatchObject({ success: true });
-      expect(exchange).toMatchObject({
-        code: "synthetic-embedded-google-code",
-        config: { redirectUri: GOOGLE_LOOPBACK_CALLBACK },
-      });
-      expect(exchange?.verifier).toBeTruthy();
-      expect(vault.listCredentials(owner.id, "antigravity")).toHaveLength(1);
-      expect(vault.listCredentials(owner.id, "antigravity")[0]).toMatchObject({
-        accountLabel: "embedded-google@example.test",
-        secret: "synthetic-embedded-google-access",
-      });
-      expect(vault.getSnapshotHistory(owner.id, "antigravity", 24)).toHaveLength(1);
+      const owner = await register(auth, "manual-oauth-disabled-google@example.test");
+      for (const endpoint of ["/api/oauth/google/initiate", "/api/oauth/gemini-cli/initiate"]) {
+        const res = await app.request(endpoint, {
+          method: "POST",
+          headers: { Cookie: owner.cookie },
+        });
+        expect(res.status).toBe(403);
+        expect(await res.json()).toMatchObject({
+          success: false,
+          errorCode: "PROVIDER_DISABLED",
+        });
+      }
       expect(noNetwork.calls).toHaveLength(0);
-
-      const replay = await postManual(app, owner.cookie, data.sessionId, input);
-      expect(replay.status).not.toBe(200);
-      expect(exchange?.code).toBe("synthetic-embedded-google-code");
     } finally {
-      await cancelSessions(app, sessions);
       noNetwork.restore();
       vault.close();
-      restoreGoogleEnv(env);
-    }
-  });
-
-  it("keeps the custom Google Web-client public callback flow working", async () => {
-    const env = snapshotGoogleEnv();
-    useGoogleWebClient();
-    let exchange: { code: string; verifier: string; config?: Partial<GoogleOAuthConfig> } | undefined;
-    const { vault, app, auth } = context({
-      googleOAuthExchange: async (code, verifier, config): Promise<GoogleTokenResult> => {
-        exchange = { code, verifier, config };
-        return {
-          accessToken: "synthetic-web-google-access",
-          refreshToken: "synthetic-web-google-refresh",
-          email: "web-google@example.test",
-        };
-      },
-    });
-    const noNetwork = installFetch(call => {
-      throw new Error(`Google Web callback made an unexpected fetch: ${call.url}`);
-    });
-    const sessions: OwnedSession[] = [];
-    try {
-      const owner = await register(auth, "manual-web-google@example.test");
-      const data = await initiateGoogle(app, owner.cookie);
-      expect(data.manualCallback).toBe(false);
-      expect(data.redirectUri).toBe(GOOGLE_PUBLIC_CALLBACK);
-      expect(new URL(data.authUrl).searchParams.get("redirect_uri")).toBe(GOOGLE_PUBLIC_CALLBACK);
-      expect(data.manualInput).not.toBe("url");
-      sessions.push({ cookie: owner.cookie, sessionId: data.sessionId });
-
-      const callbackParams = new URLSearchParams({
-        code: "synthetic-web-google-code",
-        state: data.sessionId,
-      });
-      const callback = await app.request(`/api/oauth/google/callback?${callbackParams.toString()}`);
-      expect(callback.status).toBe(200);
-      expect(await callback.text()).toContain("Google Login Successful");
-      expect(exchange).toMatchObject({
-        code: "synthetic-web-google-code",
-        config: {
-          clientId: "synthetic-web-client.apps.googleusercontent.com",
-          clientSecret: "synthetic-web-client-secret",
-          redirectUri: GOOGLE_PUBLIC_CALLBACK,
-        },
-      });
-      expect(vault.listCredentials(owner.id, "antigravity")).toHaveLength(1);
-      expect(vault.listCredentials(owner.id, "antigravity")[0]).toMatchObject({
-        accountLabel: "web-google@example.test",
-        secret: "synthetic-web-google-access",
-      });
-      expect(vault.getSnapshotHistory(owner.id, "antigravity", 24)).toHaveLength(1);
-      expect(noNetwork.calls).toHaveLength(0);
-
-      const replay = await app.request(`/api/oauth/google/callback?${callbackParams.toString()}`);
-      expect(replay.status).toBe(400);
-    } finally {
-      await cancelSessions(app, sessions);
-      noNetwork.restore();
-      vault.close();
-      restoreGoogleEnv(env);
     }
   });
 });

@@ -2,6 +2,7 @@ import { performance } from "node:perf_hooks";
 import { randomUUID } from "node:crypto";
 import type { StorageVault } from "../storage/vault";
 import type { ProviderRegistry } from "../providers/registry";
+import { getDisabledProviderReason, isProviderDisabled } from "../providers/catalog";
 import type { CredentialRef, InputCredential, StoredCredential, UsageReport } from "../../types";
 
 
@@ -640,6 +641,7 @@ export class PollerEngine {
   ): Promise<UsageReport | null> {
     const ref = this.#vault.getCredentialRef(ownerId, credentialId);
     if (!ref || ref.ownerId !== ownerId) return null;
+    if (isProviderDisabled(ref.provider)) return null;
     return this.#scheduleCredentialPoll(ref, false, context);
   }
 
@@ -650,6 +652,9 @@ export class PollerEngine {
     context: CredentialValidationContext = {},
   ): Promise<StoredCredential> {
     context.signal?.throwIfAborted();
+    if (isProviderDisabled(input.provider)) {
+      throw new Error(getDisabledProviderReason(input.provider) ?? `Provider "${input.provider}" is currently disabled.`);
+    }
     const adapter = this.#registry.find(input.provider);
     if (!adapter) throw new Error(`No provider adapter for "${input.provider}"`);
 
@@ -805,6 +810,10 @@ export class PollerEngine {
             skipDispatch();
             return null;
           }
+          if (isProviderDisabled(credential.provider)) {
+            skipDispatch();
+            return null;
+          }
           const adapter = this.#registry.find(credential.provider);
           if (!adapter) {
             skipDispatch();
@@ -918,6 +927,7 @@ export class PollerEngine {
     const groupsByProvider = new Map<string, number[]>();
     for (let index = 0; index < refs.length; index++) {
       const ref = refs[index]!;
+      if (isProviderDisabled(ref.provider)) continue;
       const providerId = this.#canonicalProviderId(ref.provider);
       let group = groupsByProvider.get(providerId);
       if (!group) {

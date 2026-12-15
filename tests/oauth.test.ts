@@ -291,11 +291,8 @@ describe("Server OAuth Routes", () => {
       method: "POST",
       headers: { Cookie: cookie },
     });
-    expect(googleRes.status).toBe(200);
-    const googleJson = (await googleRes.json()) as { success: boolean; data: { authUrl: string; sessionId: string } };
-    expect(googleJson.success).toBe(true);
-    expect(googleJson.data.authUrl).toContain("accounts.google.com");
-    await releaseOAuthSession(googleJson.data.sessionId);
+    expect(googleRes.status).toBe(403);
+    expect(await googleRes.json()).toMatchObject({ success: false, errorCode: "PROVIDER_DISABLED" });
 
     const claudeRes = await app.request("/api/oauth/claude/initiate", {
       method: "POST",
@@ -310,10 +307,8 @@ describe("Server OAuth Routes", () => {
       method: "POST",
       headers: { Cookie: cookie },
     });
-    const geminiJson = (await geminiRes.json()) as { success: boolean; data: { authUrl: string; sessionId: string } };
-    expect(geminiJson.success).toBe(true);
-    expect(geminiJson.data.authUrl).toContain("accounts.google.com");
-    await releaseOAuthSession(geminiJson.data.sessionId);
+    expect(geminiRes.status).toBe(403);
+    expect(await geminiRes.json()).toMatchObject({ success: false, errorCode: "PROVIDER_DISABLED" });
 
     const openrouterRes = await app.request("/api/oauth/openrouter/initiate", {
       method: "POST",

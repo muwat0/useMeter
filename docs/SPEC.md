@@ -22,7 +22,7 @@ The system has evolved from a local desktop dashboard for a single user to opera
 | DeepSeek (`deepseek`) | `synthetic_only` | `api_key` | `balance_usd` |
 | Anthropic Claude (`anthropic`) | `synthetic_only` | `oauth_loopback_paste` | `window_percent` |
 | OpenAI ChatGPT / Codex (`openai-codex`) | `live_verified` | `oauth_device` | `window_percent` |
-| Antigravity (`antigravity`) | `synthetic_only` | `oauth_loopback_paste`, `oauth_callback` | `window_percent` |
+| Antigravity (`antigravity`) | `synthetic_only` (disabled) | `oauth_loopback_paste`, `oauth_callback` | `window_percent` |
 | GitHub Copilot (`github-copilot`) | `live_verified` | `oauth_device` | `window_percent` |
 | Cursor (`cursor`) | `live_verified` | `oauth_device`, `session_cookie` | `window_percent` |
 | xAI Grok (`xai-oauth`) | `live_verified` | `oauth_device` | `window_percent` |
@@ -31,12 +31,12 @@ The system has evolved from a local desktop dashboard for a single user to opera
 | Cline Pass (`cline-pass`) | `synthetic_only` | `api_key` | `window_percent` |
 | Devin (`devin`) | `synthetic_only` | `oauth_callback`, `session_cookie` | `token_credits` |
 | Umans (`umans`) | `synthetic_only` | `api_key` | `token_credits` |
-| Google Gemini CLI (`google-gemini-cli`) | `synthetic_only` | `oauth_loopback_paste` | `window_percent` |
+| Google Gemini CLI (`google-gemini-cli`) | `synthetic_only` (disabled) | `oauth_loopback_paste` | `window_percent` |
 | Kimi Code (`kimi-code`) | `connection_verified` | `oauth_device` | `window_percent` |
 | OpenCode Go (`opencode-go`) | `synthetic_only` | `api_key` | `window_percent` |
 | Alibaba Qwen (`alibaba-token-plan`) | `synthetic_only` | `api_key`, `session_cookie` | `window_percent` |
 
-`window_percent` denotes percentage-based quota windows, `balance_usd` denotes monetary balance, and `token_credits` denotes provider-reported token/credit/request counters. Kimi's known neutral result is **“Account connected; provider does not report quota”**; this is not an inference about a paid plan or region. Devin does not support `cog_` V3 PATs, and hosted OAuth redirection is experimental/unverified. Antigravity's embedded desktop OAuth client requires manually pasting the full loopback callback URL; an automatic hosted callback requires the operator's own Google OAuth Web client and matching HTTPS URI.
+`window_percent` denotes percentage-based quota windows, `balance_usd` denotes monetary balance, and `token_credits` denotes provider-reported token/credit/request counters. Kimi's known neutral result is **“Account connected; provider does not report quota”**; this is not an inference about a paid plan or region. Devin does not support `cog_` V3 PATs, and hosted OAuth redirection is experimental/unverified. `antigravity` and `google-gemini-cli` are currently disabled in `PROVIDER_CATALOG` and omitted from `createDefaultRegistry()`: new connections, OAuth flows, and quota polling are blocked while their adapter and OAuth modules remain dormant in the repository.
 
 For OpenRouter, live verification is limited to one observed OAuth-authorized account's USD balance/credit and API-key usage telemetry; it does not establish every account, plan, or authorization mode.
 
